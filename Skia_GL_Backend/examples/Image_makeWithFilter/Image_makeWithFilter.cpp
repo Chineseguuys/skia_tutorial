@@ -1,6 +1,7 @@
 #include "../../Effect.h"
 #include "include/core/SkColor.h"
 #include "include/core/SkImage.h"
+// if use gpu for image filter, we need to include this header
 #include "include/gpu/ganesh/SkImageGanesh.h"
 #include "include/core/SkImageFilter.h"
 #include "include/core/SkPaint.h"
