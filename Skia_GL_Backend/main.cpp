@@ -1,15 +1,7 @@
-#include "include/gpu/ganesh/gl/GrGLBackendSurface.h"
-#define SK_GL
-#define SK_GANESH
-
-// opengl header
-#include <glad/glad.h>
-
 #include "include/core/SkPixmap.h"
 #include "include/core/SkSurfaceProps.h"
 #include "include/gpu/GpuTypes.h"
 #include "include/gpu/ganesh/GrTypes.h"
-#include "include/gpu/ganesh/gl/GrGLTypes.h"
 #include "skia/include/core/SkCanvas.h"
 #include "skia/include/core/SkSurface.h"
 #include "skia/include/core/SkStream.h"
@@ -48,9 +40,6 @@
 #include "skia/include/effects/SkImageFilters.h"
 #include "skia/include/core/SkMatrix.h"
 #include "skia/include/effects/SkRuntimeEffect.h"
-#include "skia/include/gpu/ganesh/gl/GrGLDirectContext.h"
-#include "skia/include/gpu/ganesh/gl/GrGLInterface.h"
-#include "skia/include/gpu/ganesh/gl/GrGLAssembleInterface.h"
 #include "skia/include/gpu/ganesh/GrDirectContext.h"
 #include "skia/include/gpu/ganesh/GrBackendSurface.h"
 #include "skia/include/gpu/ganesh/SkSurfaceGanesh.h"
@@ -62,7 +51,6 @@
 #include "skia/include/private/base/SkPoint_impl.h"
 // #include "skia/tools/gpu/ManagedBackendTexture.h"
 
-#include <GL/gl.h>
 #include <GLFW/glfw3.h>
 
 #include <cstddef>
@@ -82,6 +70,7 @@
 #include <vector>
 
 #include "Effect.h"
+#include "GpuBackend.h"
 #include "src/core/SkAutoPixmapStorage.h"
 
 // CLI11 的 Success 宏与 X11 冲突，X11 头文件已移除，直接包含即可
@@ -292,194 +281,6 @@ void printSkMatrix(const SkMatrix& matrix, const char* name = "SkMatrix", int pr
               printf(format, buffer[8]); printf(" ┘\n");
 
     return;
-}
-
-static bool setupBackendObjects(GrDirectContext* dContext, const SkBitmap& bm, const DrawOptions& op) {
-    if (!dContext) {
-        spdlog::error("[{}:{}] can not get direct context!", __FUNCTION__, __LINE__);
-        return false;
-    }
-    GrBackendFormat renderableFormat = dContext->defaultBackendFormat(kRGBA_8888_SkColorType, GrRenderable::kYes);
-    SkBitmap rgbaBitmap;
-
-    if (!bm.empty()) {
-        spdlog::trace("[{}:{}] setup backend objects with bitmap!", __FUNCTION__, __LINE__);
-        SkPixmap originalPixmap;
-        const SkPixmap* pixmap = &originalPixmap;
-        if (!bm.peekPixels(&originalPixmap)) {
-            spdlog::error("[{}:{}] can not peek pixels from bitmap!", __FUNCTION__, __LINE__);
-            return false;
-        }
-        constexpr bool kRRGAISNative = (kN32_SkColorType == kRGBA_8888_SkColorType);
-        if (!kRRGAISNative) {
-            if (!rgbaBitmap.tryAllocPixels(bm.info().makeColorType(kRGBA_8888_SkColorType))) {
-                spdlog::error("[{}:{}] can not alloc memory for rgba pixmap!", __FUNCTION__, __LINE__);
-                return false;
-            }
-            if (!bm.readPixels(rgbaBitmap.pixmap())) {
-                spdlog::error("[{}:{}] can not read pixels from bitmap!", __FUNCTION__, __LINE__);
-                return false;
-            }
-
-            pixmap = &rgbaBitmap.pixmap();
-        }
-        // skia private api
-        // managedBackendTexture = sk_gpu_test::ManagedBackendTexture::MakeFromPixmap(
-        //     dContext, *pixmap, drawOptions.fMipMapping, GrRenderable::kYes, GrProtected::kNo);
-        // if (!managedBackendTexture) {
-        //     spdlog::error("{}: can not create managed backend texture!", __FUNCTION__);
-        //     return false;
-        // }
-        // backEndTexture = managedBackendTexture->texture();
-
-        // use gl
-        GLuint texID;
-        glGenTextures(1, &texID);
-        spdlog::info("[{}:{}] create texture with id {}", __FUNCTION__, __LINE__, texID);
-        glBindTexture(GL_TEXTURE_2D, texID);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexImage2D(GL_TEXTURE_2D, 
-            0, 
-            GL_RGBA, 
-            pixmap->width(), pixmap->height(), 0, 
-            GL_RGBA, 
-            GL_UNSIGNED_BYTE, 
-            pixmap->addr()
-        );
-        glBindTexture(GL_TEXTURE_2D, 0);
-
-        // use skia
-        GrGLTextureInfo glTexInfo{.fTarget = GL_TEXTURE_2D, .fID = texID, .fFormat = GL_RGBA8};
-        backEndTexture = GrBackendTextures::MakeGL(
-            pixmap->width(), pixmap->height(), 
-            op.fMipMapping, 
-            glTexInfo
-        );
-        if (!backEndTexture.isValid()) {
-            spdlog::error("[{}:{}] can not create backend texture!", __FUNCTION__, __LINE__);
-            return false;
-        }
-    } // end stage 1
-    
-    {
-        // not public api
-        // auto resourceProvider = dContext->priv().resourceProvider();
-        // SkISize offscreenDims = {op.offScreenWidth, op.offScreenHeight};
-        // skia_private::AutoTMalloc<uint32_t> data(offscreenDims.area());
-        // SkOpts::memset32(data.get(), 0, offscreenDims.area());
-
-        // GrMipLevel level0 = {data.get(), offscreenDims.width() * sizeof(uint32_t), nullptr};
-        // constexpr int kSampleCnt = 1;
-        // // in skia private, it may use as this
-        // sk_sp<GrTexture> tmp =
-        //         resourceProvider->createTexture(offscreenDims,
-        //                                         renderableFormat,
-        //                                         GrTextureType::k2D,
-        //                                         GrColorType::kRGBA_8888,
-        //                                         GrRenderable::kYes,
-        //                                         kSampleCnt,
-        //                                         skgpu::Budgeted::kNo,
-        //                                         skgpu::Mipmapped::kNo,
-        //                                         GrProtected::kNo,
-        //                                         &level0,
-        //                                         /*label=*/"Fiddle_SetupBackendObjects");
-        // if (!tmp || !tmp->asRenderTarget()) {
-        //     fputs("GrTexture is invalid.\n", stderr);
-        //     return false;
-        // }
-
-        // backingRenderTarget = sk_ref_sp(tmp->asRenderTarget());
-        spdlog::trace("[{}:{}] create offscreen texture by use gl!", __FUNCTION__, __LINE__);
-        // ==== step1 create texture by use gl =====
-        GLuint texID;
-        glGenTextures(1, &texID);
-        spdlog::info("[{}:{}] create texture with id {}", __FUNCTION__, __LINE__, texID);
-        glBindTexture(GL_TEXTURE_2D, texID);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexImage2D(GL_TEXTURE_2D, 
-            0, 
-            GL_RGBA, 
-            op.offScreenWidth, 
-            op.offScreenHeight, 0, 
-            GL_RGBA, 
-            GL_UNSIGNED_BYTE, 
-            nullptr
-        );
-
-        GLuint fboID;
-        glGenFramebuffers(1, &fboID);
-        spdlog::info("[{}:{}] create framebuffer with id {}", __FUNCTION__, __LINE__, fboID);
-        glBindFramebuffer(GL_FRAMEBUFFER, fboID);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texID, 0);
-        
-        // use skia
-        SkISize offscreenDims = {op.offScreenWidth, op.offScreenHeight};
-        GrGLFramebufferInfo glInfo{.fFBOID = fboID, .fFormat = GL_RGBA8};
-        backEndRenderTarget = GrBackendRenderTargets::MakeGL(
-            offscreenDims.width(), offscreenDims.height(), 
-            1, 8, glInfo);
-        if (!backEndRenderTarget.isValid()) {
-            spdlog::error("[{}:{}] can not create backend render target!", __FUNCTION__, __LINE__);
-            return false;
-        }
-        
-    } // end stage 2
-
-    {
-        // use skia private api
-        // managedBackendTextureRenderTarget = sk_gpu_test::ManagedBackendTexture::MakeWithData(
-        //     dContext,
-        //     op.offScreenWidth,
-        //     op.offScreenHeight,
-        //     renderableFormat,
-        //     SkColors::kTransparent,
-        //     op.fOffScreenMipMapping,
-        //     GrRenderable::kYes,
-        //     GrProtected::kNo);
-        // if (!managedBackendTextureRenderTarget) {
-        //     spdlog::error("{}: can not create backend texture render target!", __FUNCTION__);
-        //     return false;
-        // }
-        // backEndTextureRenderTarget = managedBackendTextureRenderTarget->texture();
-        spdlog::trace("[{}:{}] create offscreen texture render target by use gl!", __FUNCTION__, __LINE__);
-        // use gl
-        int pixelCnt = op.offScreenWidth * op.offScreenHeight;
-        std::vector<uint32_t> pixels(pixelCnt, 0);
-        GLuint texID;
-        glGenTextures(1, &texID);
-        spdlog::debug("{}: create texture with id {}", __FUNCTION__, texID);
-        glBindTexture(GL_TEXTURE_2D, texID);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexImage2D(
-            GL_TEXTURE_2D,
-            0,
-            GL_RGBA,
-            op.offScreenWidth,
-            op.offScreenHeight,
-            0,
-            GL_RGBA,
-            GL_UNSIGNED_BYTE,
-            pixels.data()
-        );
-        glBindTexture(GL_TEXTURE_2D, 0);
-
-        // use skia
-        GrGLTextureInfo glTexInfo{.fTarget = GL_TEXTURE_2D, .fID = texID, .fFormat = GL_RGBA8};
-        backEndTextureRenderTarget = GrBackendTextures::MakeGL(
-            op.offScreenWidth, op.offScreenHeight, 
-            op.fOffScreenMipMapping, 
-            glTexInfo
-        );
-        if (!backEndTextureRenderTarget.isValid()) {
-            spdlog::error("{}: can not create backend texture render target!", __FUNCTION__);
-            return false;
-        }
-    } // end stage 3
-
-    return true;
 }
 
 class CuteLittleFibonacciSphereEffect {
@@ -780,6 +581,9 @@ int main(int argc, char* argv[]) {
     app.add_option("-Y,--offscreenheight", drawOptions.offScreenHeight, "Offscreen Texture Height")
         ->check(CLI::Range(16, 1024))
         ->default_val(128);
+    app.add_option("-B,--backend", drawOptions.backend, "GPU backend: gl or vulkan")
+        ->check(CLI::IsMember({"gl", "vulkan"}))
+        ->default_val("gl");
 
     //catch exception and parse the command lines
     CLI11_PARSE(app, argc, argv);
@@ -819,65 +623,35 @@ int main(int argc, char* argv[]) {
         kBGRA_8888_SkColorType,
         static_cast<SkAlphaType>(drawOptions.alphaType));
 
-    // --------------- begin init glfw context ------------
+    // --------------- begin init gpu backend ------------
     if (!glfwInit()) {
         spdlog::critical("[{}:{}] Failed to initialize GLFW", __FUNCTION__, __LINE__);
         return -1;
     }
-    // 离屏模式窗口保持隐藏，显示模式可见
-    if (!drawOptions.display) {
-        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    }
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    GLFWwindow* window = glfwCreateWindow(
-        drawOptions.size.fWidth, drawOptions.size.fHeight,
-        drawOptions.display ? "Skia Display" : "offscreen", nullptr, nullptr
-    );
-    if (!window) {
-        spdlog::critical("[{}:{}] Failed to create GLFW window", __FUNCTION__, __LINE__);
+
+    GpuBackendType backendType = (drawOptions.backend == "vulkan") ? GpuBackendType::kVulkan
+                                                                  : GpuBackendType::kGL;
+    std::unique_ptr<GpuBackend> backend = createGpuBackend(backendType);
+    if (!backend) {
+        spdlog::critical("[{}:{}] can not create gpu backend!", __FUNCTION__, __LINE__);
         glfwTerminate();
         return -1;
     }
-    glfwMakeContextCurrent(window);
+    if (!backend->initialize(drawOptions.size.fWidth, drawOptions.size.fHeight,
+                             drawOptions.display, drawOptions.display)) {
+        spdlog::critical("[{}:{}] can not initialize gpu backend {}!", __FUNCTION__, __LINE__, backend->name());
+        backend->destroy();
+        glfwTerminate();
+        return -1;
+    }
+    spdlog::info("[{}:{}] gpu backend: {}", __FUNCTION__, __LINE__, backend->name());
+
+    GLFWwindow* window = backend->window();
     if (drawOptions.display) {
         glfwSetKeyCallback(window, keyCallback);
     }
-    // ----------------end init glfw context ------------
-
-    // --------------- begin init glad ------------
-#ifdef SK_GL
-    // add for use opengl api it must add after init glfw context and before init ganesh
-    if (!gladLoadGLLoader((GLADloadproc) glfwGetProcAddress)) {
-        spdlog::critical("[{}:{}] Failed to Initialize GLAD", __FUNCTION__, __LINE__);
-        return -1;
-    }
-#endif // SK_GL
-    // ----------------end init glad ------------
-
-    // --------------- begin init ganesh ------------
-    // 显式用 glfwGetProcAddress 组装 GL 接口，避免依赖 GLX 后端（Wayland 会话下 GLFW 走 EGL）
-    sk_sp<const GrGLInterface> glInterface = GrGLMakeAssembledInterface(
-        nullptr,
-        [](void*, const char name[]) {
-            return reinterpret_cast<GrGLFuncPtr>(glfwGetProcAddress(name));
-        }
-    );
-    if (!glInterface) {
-        spdlog::critical("[{}:{}] can not assemble gl interface!", __FUNCTION__, __LINE__);
-        return -1;
-    }
-    if (!glInterface->validate()) {
-        spdlog::critical("[{}:{}] gl interface is not valid!", __FUNCTION__, __LINE__);
-        return -1;
-    }
-    sk_sp<GrDirectContext> grContext = GrDirectContexts::MakeGL(glInterface);
-    if (!grContext) {
-        spdlog::error("{}: can not create GrDirectContext!", __FUNCTION__);
-        return -1;
-    }
-    // ----------------end init ganesh ------------
+    GrDirectContext* grContext = backend->grContext();
+    // ----------------end init gpu backend ------------
 
     // --------------- begin create sk surface ------------
     GrBackendTexture backendTexture = grContext->createBackendTexture(
@@ -899,7 +673,7 @@ int main(int argc, char* argv[]) {
 
     SkSurfaceProps surfaceProps;
     sk_sp<SkSurface> skSurface = SkSurfaces::WrapBackendTexture(
-        grContext.get(),
+        grContext,
         backendTexture,
         kTopLeft_GrSurfaceOrigin,
         0,
@@ -913,34 +687,13 @@ int main(int argc, char* argv[]) {
     }
     // ----------------end create sk surface ------------
 
-    // --------------- begin init display surface ------------
-    sk_sp<SkSurface> windowSurface = nullptr;
+    // --------------- begin init display resources ------------
     sk_sp<SkImage> offscreenImage = nullptr;
     if (drawOptions.display) {
-        // 窗口默认 framebuffer (FBO 0)，GL 惯例 origin 为 BottomLeft
-        GrGLFramebufferInfo fbInfo = { .fFBOID = 0, .fFormat = GL_RGBA8 };
-        GrBackendRenderTarget renderTarget = GrBackendRenderTargets::MakeGL(
-            drawOptions.size.fWidth, drawOptions.size.fHeight, 0, 0, fbInfo
-        );
-        if (!renderTarget.isValid()) {
-            spdlog::critical("[{}:{}] can not create backend render target for display!", __FUNCTION__, __LINE__);
-            return -1;
-        }
-        windowSurface = SkSurfaces::WrapBackendRenderTarget(
-            grContext.get(),
-            renderTarget,
-            kBottomLeft_GrSurfaceOrigin,
-            imageInfo.colorType(),
-            imageInfo.refColorSpace(),
-            &surfaceProps
-        );
-        if (!windowSurface) {
-            spdlog::critical("[{}:{}] can not create window surface!", __FUNCTION__, __LINE__);
-            return -1;
-        }
-        // 离屏 texture 包成 SkImage，每帧仅引用、不重建
-        offscreenImage = SkImages::AdoptTextureFrom(
-            grContext.get(),
+        // 离屏 texture 包成 SkImage，每帧仅引用、不重建。
+        // 用 Borrow 而不是 Adopt：纹理仍由 backendTexture 持有，退出时用 deleteBackendTexture 归还。
+        offscreenImage = SkImages::BorrowTextureFrom(
+            grContext,
             backendTexture,
             kTopLeft_GrSurfaceOrigin,
             imageInfo.colorType(),
@@ -948,11 +701,11 @@ int main(int argc, char* argv[]) {
             imageInfo.refColorSpace()
         );
         if (!offscreenImage) {
-            spdlog::critical("[{}:{}] can not adopt offscreen texture to image!", __FUNCTION__, __LINE__);
+            spdlog::critical("[{}:{}] can not wrap offscreen texture to image!", __FUNCTION__, __LINE__);
             return -1;
         }
     }
-    // ----------------end init display surface ------------
+    // ----------------end init display resources ------------
 
     SkCanvas* canvas = skSurface->getCanvas();
 
@@ -968,10 +721,10 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    canvas->drawColor(SK_ColorTRANSPARENT);
+    canvas->clear(SK_ColorTRANSPARENT);
     // -------------- begin load image from png file -------
     loadPngToBitmap(pngResources[drawOptions.sourceIndex].c_str(), source);
-    if (!setupBackendObjects(grContext.get(), source, drawOptions)) {
+    if (!backend->setupExampleResources(source, drawOptions)) {
         spdlog::error("[{}:{}] can not setup backend objects!", __FUNCTION__, __LINE__);
         return -1;
     }
@@ -985,18 +738,23 @@ int main(int argc, char* argv[]) {
         // --------------- begin display render loop ----------------
         spdlog::info("[{}:{}] begin display loop, press ESC or close window to exit", __FUNCTION__, __LINE__);
         while (!glfwWindowShouldClose(window)) {
-            // 子过程 1：skia 渲染到离屏 texture（原逻辑，仅清屏改为每帧执行）
-            canvas->drawColor(SK_ColorTRANSPARENT);
+            // 子过程 1：skia 渲染到离屏 texture
+            // 每帧保存/恢复画布状态，避免 effect 修改 CTM 或 clip 后累积到下一帧
+            canvas->save();
+            canvas->clear(SK_ColorTRANSPARENT);
             effect->draw(canvas);
+            canvas->restore();
             grContext->flushAndSubmit(GrSyncCpu::kNo);
 
-            // 子过程 2：离屏 texture 贴到窗口 framebuffer
-            SkCanvas* winCanvas = windowSurface->getCanvas();
-            winCanvas->drawImage(offscreenImage, 0, 0);
-            skgpu::ganesh::FlushAndSubmit(windowSurface.get());
+            // 子过程 2：离屏 texture 贴到窗口 surface
+            if (SkSurface* winSurface = backend->beginFrame()) {
+                // 离屏画布是透明背景（PNG 里也是），窗口用白底合成，和图片查看器的观感一致
+                winSurface->getCanvas()->clear(SK_ColorWHITE);
+                winSurface->getCanvas()->drawImage(offscreenImage, 0, 0);
+            }
 
             // 子过程 3：呈现并处理事件
-            glfwSwapBuffers(window);
+            backend->present();
             glfwPollEvents();
             frame += 1.0;
         }
@@ -1019,7 +777,13 @@ int main(int argc, char* argv[]) {
     }
     // --------------- end draw commands ------------------
 
-    glfwDestroyWindow(window);
+    // 必须在销毁 GPU 上下文之前释放所有引用它的 Skia 对象
+    offscreenImage.reset();
+    skSurface.reset();
+    if (backendTexture.isValid()) {
+        grContext->deleteBackendTexture(backendTexture);
+    }
+    backend->destroy();
     glfwTerminate();
     return 0;
 }

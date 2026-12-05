@@ -19,13 +19,13 @@ local SKIA_GN_ARGS = table.concat({
     "is_component_build=false",
     "skia_enable_gpu=true",
     "skia_use_gl=true",
-    "skia_use_vulkan=false",
+    "skia_use_vulkan=true",
     "skia_enable_ganesh=true",
 }, " ")
 
 -- compile toolchain
 set_toolchains("gcc")
-set_languages("c99", "c++17")
+set_languages("c99", "c++20")
 -- disable rtti
 add_cxxflags("-fno-rtti", {tools = "gcc"})
 -- for backtrace
@@ -47,7 +47,10 @@ target("main")
 
     -- 添加源文件
     add_files("main.cpp")
-    add_files("examples/Matrix_Concat/Matrix_Concat.cpp")
+    add_files("examples/Matrix_mapVectors/Matrix_mapVectors.cpp")
+    add_files("GpuBackend.cpp")
+    add_files("GpuBackendGL.cpp")
+    add_files("GpuBackendVulkan.cpp")
 
     -- 配置头文件搜索路径（使用绝对路径更可靠）
     add_includedirs(SKIA_PARENT, SKIA_ROOT)
@@ -55,7 +58,7 @@ target("main")
 
     -- 静态链接 Skia：libskia.a 由 before_build 中的 GN/Ninja 产出
     add_linkdirs(SKIA_OUT)
-    add_links("skia", "glfw", "GL", "glad")
+    add_links("skia", "glfw", "GL", "glad", "vulkan")
     -- freetype 由 vcpkg 提供静态库，需一并链接它的 png/zlib/brotli/bz2 依赖
     add_syslinks("freetype", "png16", "brotlidec", "brotlicommon", "bz2", "z",
                  "dl", "pthread", "m")

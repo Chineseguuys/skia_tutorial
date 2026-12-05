@@ -10,6 +10,8 @@
 #include "skia/include/gpu/ganesh/SkSurfaceGanesh.h"
 #include <spdlog/spdlog.h>
 
+#include <string>
+
 extern GrBackendTexture backEndTexture;
 extern GrBackendRenderTarget backEndRenderTarget;
 extern GrBackendTexture backEndTextureRenderTarget;
@@ -39,6 +41,8 @@ struct DrawOptions {
     int offScreenHeight;
 
     skgpu::Mipmapped fOffScreenMipMapping;
+    // GPU 后端："gl" 或 "vulkan"
+    std::string backend = "gl";
     // maybe unused
     const char* source;
 };
