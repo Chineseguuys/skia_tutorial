@@ -323,6 +323,8 @@ void GraphiteVulkanBackend::sync() {
 }
 
 void GraphiteVulkanBackend::destroy() {
+    // 先等 GPU 空闲，再按 image -> recorder -> context -> 平台 的顺序释放
+    fPlatform.waitIdle();
     this->resetSwapchainImages();
     fRecorder.reset();
     fContext.reset();

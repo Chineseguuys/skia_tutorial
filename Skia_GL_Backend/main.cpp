@@ -746,7 +746,10 @@ int main(int argc, char* argv[]) {
     }
     // --------------- end draw commands ------------------
 
-    // 释放 GPU 资源（离屏目标、swapchain、上下文与窗口）
+    // 所有引用 GPU 上下文的 Skia 对象必须先释放。
+    // 尤其是 Graphite 上传的 image：它的纹理由 VMA 分配，若晚于 Context 销毁会触发
+    // "Some allocations were not freed" 断言。
+    image.reset();
     backend->destroy();
     glfwTerminate();
     return 0;

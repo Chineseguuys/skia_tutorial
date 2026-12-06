@@ -243,6 +243,7 @@ void GaneshVulkanBackend::present() {
 
 void GaneshVulkanBackend::destroy() {
     fFrameReady = false;
+    fPlatform.waitIdle();
     this->resetSwapchainSurfaces();
     this->releaseOffscreenTarget();
     fContext.reset();

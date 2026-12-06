@@ -75,6 +75,9 @@ public:
     bool createSemaphore(VkSemaphore* semaphore) const;
     void destroySemaphore(VkSemaphore semaphore) const;
 
+    // 等待 GPU 空闲，销毁 Context/Recorder 之前调用
+    void waitIdle() const;
+
 private:
     bool createWindow(int width, int height, bool visible);
     bool createInstance();

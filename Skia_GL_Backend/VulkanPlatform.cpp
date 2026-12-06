@@ -517,6 +517,12 @@ void VulkanPlatform::destroySemaphore(VkSemaphore semaphore) const {
     }
 }
 
+void VulkanPlatform::waitIdle() const {
+    if (fDevice != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(fDevice);
+    }
+}
+
 bool VulkanPlatform::formatIsSrgb() const {
     return fFormat == VK_FORMAT_B8G8R8A8_SRGB || fFormat == VK_FORMAT_R8G8B8A8_SRGB;
 }

@@ -47,7 +47,7 @@ target("main")
 
     -- 添加源文件
     add_files("main.cpp")
-    add_files("examples/Matrix_postConcat/Matrix_postConcat.cpp")
+    add_files("examples/Matrix_postRotate/Matrix_postRotate.cpp")
     add_files("GpuBackend.cpp")
     add_files("GpuBackendGL.cpp")
     add_files("GpuBackendVulkan.cpp")
