@@ -17,10 +17,10 @@ local SKIA_OUT    = SKIA_ROOT .. "/out/Static" .. SKIA_MODE
 local SKIA_GN_ARGS = table.concat({
     "is_debug=" .. tostring(IS_DEBUG),
     "is_component_build=false",
-    "skia_enable_gpu=true",
     "skia_use_gl=true",
     "skia_use_vulkan=true",
     "skia_enable_ganesh=true",
+    "skia_enable_graphite=true",
 }, " ")
 
 -- compile toolchain
@@ -51,6 +51,9 @@ target("main")
     add_files("GpuBackend.cpp")
     add_files("GpuBackendGL.cpp")
     add_files("GpuBackendVulkan.cpp")
+    add_files("GpuBackendGraphiteVulkan.cpp")
+    add_files("GaneshBackendBase.cpp")
+    add_files("VulkanPlatform.cpp")
 
     -- 配置头文件搜索路径（使用绝对路径更可靠）
     add_includedirs(SKIA_PARENT, SKIA_ROOT)

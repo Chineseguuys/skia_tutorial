@@ -3,20 +3,21 @@
 
 #include <memory>
 
+#include "skia/include/core/SkImageInfo.h"
 #include "skia/include/core/SkRefCnt.h"
 #include "skia/include/core/SkSurface.h"
 
 struct GLFWwindow;
 struct DrawOptions;
-class GrDirectContext;
 class SkBitmap;
 
 enum class GpuBackendType {
     kGL,
     kVulkan,
+    kGraphiteVulkan,
 };
 
-// GPU 后端抽象：只负责创建上下文、提供窗口呈现目标、提交呈现以及销毁。
+// GPU 后端抽象：只负责创建上下文、提供离屏/窗口绘制目标、提交与呈现，以及销毁。
 // 绘制逻辑仍然只依赖 SkCanvas / SkSurface，不感知具体后端。
 class GpuBackend {
 public:
@@ -24,22 +25,35 @@ public:
 
     // 创建 GLFW 窗口与 GPU 上下文。
     // visible:            窗口是否可见
-    // needPresentSurface: 是否需要可呈现的窗口 surface（Vulkan 阶段 1 尚不支持）
-    // 返回 false 表示初始化失败，调用方应退出。
+    // needPresentSurface: 是否需要可呈现的窗口 surface
     virtual bool initialize(int width, int height, bool visible, bool needPresentSurface) = 0;
 
     GLFWwindow* window() const { return fWindow; }
 
-    virtual GrDirectContext* grContext() const = 0;
-
-    // 给 examples 准备 backend 纹理/渲染目标（GL 用裸 GL 实现，Vulkan 阶段 1 为空实现）
+    // 给 examples 准备 backend 纹理/渲染目标（仅 GL 实现，其它后端为空操作）
     virtual bool setupExampleResources(const SkBitmap& source, const DrawOptions& options) = 0;
 
-    // 每帧：返回本帧的呈现目标；没有窗口呈现目标时返回 nullptr。
-    virtual SkSurface* beginFrame() = 0;
+    // 显示路径是否需要离屏中转：Ganesh 需要，Graphite 直接画到窗口
+    virtual bool needsOffscreenTarget() const = 0;
 
-    // 每帧：提交绘制并呈现到窗口。
+    // 离屏目标：-S 出图用；Ganesh 显示路径也用它做中转
+    virtual bool createOffscreenTarget(int width, int height) = 0;
+    virtual SkSurface* offscreenTarget() = 0;
+
+    // 每帧：获取呈现目标（窗口 surface）
+    virtual SkSurface* beginFrame() = 0;
+    // 本帧 effect 应该画到哪个 surface
+    virtual SkSurface* effectTarget(SkSurface* presentTarget) = 0;
+    // 把 effect 结果合成到呈现目标（Ganesh 贴图，Graphite 空实现）
+    virtual void composite(SkSurface* presentTarget) = 0;
+    // 提交并呈现
     virtual void present() = 0;
+
+    // 等待 GPU 完成（-S 用）
+    virtual void sync() = 0;
+    // 同步回读（-S 用；Graphite 暂不支持）
+    virtual bool readPixels(SkSurface* surface, const SkImageInfo& info,
+                            void* dst, size_t rowBytes) = 0;
 
     // 释放 GPU 资源并销毁窗口。必须在所有 SkSurface / SkImage 释放之后调用。
     virtual void destroy() = 0;
@@ -48,11 +62,11 @@ public:
 
 protected:
     GLFWwindow* fWindow = nullptr;
-    sk_sp<SkSurface> fWindowSurface;
 };
 
 std::unique_ptr<GpuBackend> createGLBackend();
 std::unique_ptr<GpuBackend> createVulkanBackend();
+std::unique_ptr<GpuBackend> createGraphiteVulkanBackend();
 std::unique_ptr<GpuBackend> createGpuBackend(GpuBackendType type);
 
-#endif // GPU_BACKEND_H
+#endif  // GPU_BACKEND_H

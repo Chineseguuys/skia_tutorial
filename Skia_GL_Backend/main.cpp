@@ -42,8 +42,6 @@
 #include "skia/include/effects/SkRuntimeEffect.h"
 #include "skia/include/gpu/ganesh/GrDirectContext.h"
 #include "skia/include/gpu/ganesh/GrBackendSurface.h"
-#include "skia/include/gpu/ganesh/SkSurfaceGanesh.h"
-#include "skia/include/gpu/ganesh/SkImageGanesh.h"
 #include "skia/include/core/SkFont.h"
 #include "skia/include/core/SkImageFilter.h"
 #include "skia/include/core/SkPaint.h"
@@ -583,8 +581,8 @@ int main(int argc, char* argv[]) {
     app.add_option("-Y,--offscreenheight", drawOptions.offScreenHeight, "Offscreen Texture Height")
         ->check(CLI::Range(16, 1024))
         ->default_val(128);
-    app.add_option("-B,--backend", drawOptions.backend, "GPU backend: gl or vulkan")
-        ->check(CLI::IsMember({"gl", "vulkan"}))
+    app.add_option("-B,--backend", drawOptions.backend, "GPU backend: gl, vulkan or graphite")
+        ->check(CLI::IsMember({"gl", "vulkan", "graphite"}))
         ->default_val("gl");
 
     //catch exception and parse the command lines
@@ -631,8 +629,12 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    GpuBackendType backendType = (drawOptions.backend == "vulkan") ? GpuBackendType::kVulkan
-                                                                  : GpuBackendType::kGL;
+    GpuBackendType backendType = GpuBackendType::kGL;
+    if (drawOptions.backend == "vulkan") {
+        backendType = GpuBackendType::kVulkan;
+    } else if (drawOptions.backend == "graphite") {
+        backendType = GpuBackendType::kGraphiteVulkan;
+    }
     std::unique_ptr<GpuBackend> backend = createGpuBackend(backendType);
     if (!backend) {
         spdlog::critical("[{}:{}] can not create gpu backend!", __FUNCTION__, __LINE__);
@@ -652,64 +654,23 @@ int main(int argc, char* argv[]) {
     if (drawOptions.display) {
         glfwSetKeyCallback(window, keyCallback);
     }
-    GrDirectContext* grContext = backend->grContext();
     // ----------------end init gpu backend ------------
 
-    // --------------- begin create sk surface ------------
-    GrBackendTexture backendTexture = grContext->createBackendTexture(
-        drawOptions.size.fWidth,
-        drawOptions.size.fHeight,
-        imageInfo.colorType(),
-        SkColors::kTransparent,
-        skgpu::Mipmapped::kNo,
-        GrRenderable::kYes,
-        GrProtected::kNo,
-        nullptr,
-        nullptr,
-        "Offscreen Texture"
-    ); 
-    if (!backendTexture.isValid()) {
-        spdlog::error("[{}:{}] can not create backend texture!", __FUNCTION__, __LINE__);
-        return -1;
-    }
-
-    SkSurfaceProps surfaceProps;
-    sk_sp<SkSurface> skSurface = SkSurfaces::WrapBackendTexture(
-        grContext,
-        backendTexture,
-        kTopLeft_GrSurfaceOrigin,
-        0,
-        imageInfo.colorType(),
-        imageInfo.refColorSpace(),
-        &surfaceProps
-    );
-    if (!skSurface) {
-        spdlog::error("[{}:{}] can not create sk surface from backend texture!", __FUNCTION__, __LINE__);
-        return -1;
-    }
-    // ----------------end create sk surface ------------
-
-    // --------------- begin init display resources ------------
-    sk_sp<SkImage> offscreenImage = nullptr;
-    if (drawOptions.display) {
-        // 离屏 texture 包成 SkImage，每帧仅引用、不重建。
-        // 用 Borrow 而不是 Adopt：纹理仍由 backendTexture 持有，退出时用 deleteBackendTexture 归还。
-        offscreenImage = SkImages::BorrowTextureFrom(
-            grContext,
-            backendTexture,
-            kTopLeft_GrSurfaceOrigin,
-            imageInfo.colorType(),
-            imageInfo.alphaType(),
-            imageInfo.refColorSpace()
-        );
-        if (!offscreenImage) {
-            spdlog::critical("[{}:{}] can not wrap offscreen texture to image!", __FUNCTION__, __LINE__);
+    // --------------- begin init render targets ------------
+    // Ganesh 需要离屏目标（-S 出图以及显示路径的中转）；Graphite 显示时直接画到窗口
+    if (!drawOptions.display || backend->needsOffscreenTarget()) {
+        if (!backend->createOffscreenTarget(drawOptions.size.fWidth, drawOptions.size.fHeight)) {
+            spdlog::error("[{}:{}] can not create offscreen target for backend {}!",
+                          __FUNCTION__, __LINE__, backend->name());
+            backend->destroy();
+            glfwTerminate();
             return -1;
         }
     }
-    // ----------------end init display resources ------------
+    // ----------------end init render targets ------------
 
-    SkCanvas* canvas = skSurface->getCanvas();
+    SkCanvas* canvas = backend->offscreenTarget() ? backend->offscreenTarget()->getCanvas()
+                                                  : nullptr;
 
     SkPictureRecorder recorder;
     SkCanvas* recordingCanvas = recorder.beginRecording(drawOptions.size.fWidth, drawOptions.size.fHeight);
@@ -723,7 +684,9 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    canvas->clear(SK_ColorTRANSPARENT);
+    if (!drawOptions.display && canvas) {
+        canvas->clear(SK_ColorTRANSPARENT);
+    }
     // -------------- begin load image from png file -------
     loadPngToBitmap(pngResources[drawOptions.sourceIndex].c_str(), source);
     if (!backend->setupExampleResources(source, drawOptions)) {
@@ -740,22 +703,24 @@ int main(int argc, char* argv[]) {
         // --------------- begin display render loop ----------------
         spdlog::info("[{}:{}] begin display loop, press ESC or close window to exit", __FUNCTION__, __LINE__);
         while (!glfwWindowShouldClose(window)) {
-            // 子过程 1：skia 渲染到离屏 texture
-            // 每帧保存/恢复画布状态，避免 effect 修改 CTM 或 clip 后累积到下一帧
-            canvas->save();
-            canvas->clear(SK_ColorTRANSPARENT);
-            effect->draw(canvas);
-            canvas->restore();
-            grContext->flushAndSubmit(GrSyncCpu::kNo);
+            // 子过程 1：获取本帧呈现目标，并决定 effect 画在哪
+            SkSurface* presentTarget = backend->beginFrame();
+            if (presentTarget) {
+                SkSurface* target = backend->effectTarget(presentTarget);
+                if (target) {
+                    // 每帧保存/恢复画布状态，避免 effect 修改 CTM 或 clip 后累积到下一帧
+                    SkCanvas* frameCanvas = target->getCanvas();
+                    frameCanvas->save();
+                    frameCanvas->clear(SK_ColorWHITE);
+                    effect->draw(frameCanvas);
+                    frameCanvas->restore();
+                }
 
-            // 子过程 2：离屏 texture 贴到窗口 surface
-            if (SkSurface* winSurface = backend->beginFrame()) {
-                // 离屏画布是透明背景（PNG 里也是），窗口用白底合成，和图片查看器的观感一致
-                winSurface->getCanvas()->clear(SK_ColorWHITE);
-                winSurface->getCanvas()->drawImage(offscreenImage, 0, 0);
+                // 子过程 2：把 effect 结果合成到呈现目标（Graphite 为空实现）
+                backend->composite(presentTarget);
             }
 
-            // 子过程 3：呈现并处理事件
+            // 子过程 3：提交并呈现，然后处理事件
             backend->present();
             glfwPollEvents();
             frame += 1.0;
@@ -764,27 +729,24 @@ int main(int argc, char* argv[]) {
     } else {
         // 离屏路径：一次性渲染后保存
         effect->draw(canvas);
-        // 将命令提交到 GPU 执行，确保所有绘制操作完成
-        grContext->flushAndSubmit(GrSyncCpu::kYes);
+        // 等待 GPU 完成，保证回读时数据就绪
+        backend->sync();
 
         if (drawOptions.saveRender) {
-            // 保存当前离屏帧为 PNG（调用前需已 flush）
             SkBitmap bitmap;
             bitmap.allocPixels(imageInfo, imageInfo.minRowBytes());
-            skSurface->readPixels(bitmap, 0, 0);
-
-            std::string pngName = generate_filename("output", "png");
-            saveBitmapAsPng(bitmap, pngName.c_str());
+            if (!backend->readPixels(backend->offscreenTarget(), imageInfo,
+                                     bitmap.getPixels(), bitmap.rowBytes())) {
+                spdlog::error("[{}:{}] readPixels failed!", __FUNCTION__, __LINE__);
+            } else {
+                std::string pngName = generate_filename("output", "png");
+                saveBitmapAsPng(bitmap, pngName.c_str());
+            }
         }
     }
     // --------------- end draw commands ------------------
 
-    // 必须在销毁 GPU 上下文之前释放所有引用它的 Skia 对象
-    offscreenImage.reset();
-    skSurface.reset();
-    if (backendTexture.isValid()) {
-        grContext->deleteBackendTexture(backendTexture);
-    }
+    // 释放 GPU 资源（离屏目标、swapchain、上下文与窗口）
     backend->destroy();
     glfwTerminate();
     return 0;

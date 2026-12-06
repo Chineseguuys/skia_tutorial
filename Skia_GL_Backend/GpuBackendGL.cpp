@@ -1,4 +1,4 @@
-#include "GpuBackend.h"
+#include "GaneshBackendBase.h"
 
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
@@ -24,23 +24,22 @@
 
 namespace {
 
-class GLBackend final : public GpuBackend {
+class GLBackend final : public GaneshBackendBase {
 public:
     ~GLBackend() override { this->destroy(); }
 
     bool initialize(int width, int height, bool visible, bool needPresentSurface) override;
-    GrDirectContext* grContext() const override { return fContext.get(); }
     bool setupExampleResources(const SkBitmap& source, const DrawOptions& options) override;
     SkSurface* beginFrame() override { return fWindowSurface.get(); }
     void present() override;
     void destroy() override;
-    const char* name() const override { return "opengl"; }
+    const char* name() const override { return "Ganesh opengl"; }
 
 private:
     bool wrapDefaultFramebuffer(int width, int height);
 
     sk_sp<const GrGLInterface> fInterface;
-    sk_sp<GrDirectContext> fContext;
+    sk_sp<SkSurface> fWindowSurface;
 };
 
 bool GLBackend::initialize(int width, int height, bool visible, bool needPresentSurface) {
@@ -130,6 +129,7 @@ void GLBackend::present() {
 }
 
 void GLBackend::destroy() {
+    this->releaseOffscreenTarget();
     fWindowSurface.reset();
     fContext.reset();
     fInterface.reset();

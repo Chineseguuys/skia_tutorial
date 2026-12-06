@@ -8,6 +8,8 @@ std::unique_ptr<GpuBackend> createGpuBackend(GpuBackendType type) {
             return createGLBackend();
         case GpuBackendType::kVulkan:
             return createVulkanBackend();
+        case GpuBackendType::kGraphiteVulkan:
+            return createGraphiteVulkanBackend();
     }
     spdlog::error("unknown gpu backend type: {}", static_cast<int>(type));
     return nullptr;
