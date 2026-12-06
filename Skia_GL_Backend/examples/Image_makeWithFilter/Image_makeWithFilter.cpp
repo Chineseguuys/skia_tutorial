@@ -7,7 +7,7 @@
 #include "include/core/SkPaint.h"
 #include "include/core/SkRect.h"
 #include "include/effects/SkImageFilters.h"
-#include "include/private/base/SkPoint_impl.h"
+#include "include/core/SkPoint.h"
 
 class Image_makeWithFilter : public Effect {
 public:

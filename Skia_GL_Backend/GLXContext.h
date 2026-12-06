@@ -12,7 +12,8 @@
 #include <spdlog/spdlog.h>
 
 #include "skia/include/gpu/ganesh/gl/GrGLInterface.h"
-#include "skia/include/private/base/SkOnce.h"
+// 新版把 include/private/base/ 扁平化成了 include/private/
+#include "skia/include/private/SkOnce.h"
 
 /* This struct is taken from a mesa demo.  Please update as required */
 static const std::vector<std::pair<int, int>> gl_versions = {

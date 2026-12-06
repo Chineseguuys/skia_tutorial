@@ -23,6 +23,14 @@
 #include "skia/include/gpu/vk/VulkanBackendContext.h"
 #include "skia/include/gpu/vk/VulkanMutableTextureState.h"
 
+// 新版 Skia 不再在 GrVkGpu 内部创建 VMA，内存分配器必须由调用方提供。
+// 创建入口 VulkanMemoryAllocators::Make 只在私有头里声明（Skia 自己的
+// example/VulkanBasic.cpp 和 tools/window/VulkanWindowContext.cpp 也是这样用的），
+// 符号已从 libskia.a 导出，静态链接可以直接调用。
+// ThreadSafe 枚举定义在 GpuTypesPriv.h，必须一并引入。
+#include "skia/src/gpu/GpuTypesPriv.h"
+#include "skia/src/gpu/vk/vulkanmemoryallocator/VulkanMemoryAllocatorPriv.h"
+
 namespace {
 
 class VulkanBackend final : public GpuBackend {
@@ -114,8 +122,15 @@ bool VulkanBackend::initialize(int width, int height, bool visible, bool needPre
         }
         return vkGetInstanceProcAddr(instance, name);
     };
-    // Skia 对 fVkExtensions / fDeviceFeatures / fMemoryAllocator 为空都做了兜底，
-    // 这里保持默认值：不启用额外特性，由 Skia 内部按需创建 VMA。
+    // fVkExtensions / fDeviceFeatures 留空时 Skia 仍会走默认路径（不启用额外特性）。
+    // 但 fMemoryAllocator 例外：新版 Skia 删掉了内部兜底，缺失会直接 abort，必须显式提供。
+    backendContext.fMemoryAllocator = skgpu::VulkanMemoryAllocators::Make(
+            backendContext, skgpu::ThreadSafe::kNo);
+    if (!backendContext.fMemoryAllocator) {
+        spdlog::error("[{}:{}] failed to create Vulkan memory allocator (VMA)!",
+                      __FUNCTION__, __LINE__);
+        return false;
+    }
 
     fContext = GrDirectContexts::MakeVulkan(backendContext);
     if (!fContext) {

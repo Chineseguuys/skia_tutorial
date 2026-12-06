@@ -48,7 +48,9 @@
 #include "skia/include/core/SkImageFilter.h"
 #include "skia/include/core/SkPaint.h"
 #include "skia/include/core/SkScalar.h"
-#include "skia/include/private/base/SkPoint_impl.h"
+// 旧版路径 include/private/base/SkPoint_impl.h 在新版已改名为公开的 include/core/SkPoint.h
+// （内容一致，SkIPoint / SkVector / SkPoint 都定义在这里）
+#include "skia/include/core/SkPoint.h"
 // #include "skia/tools/gpu/ManagedBackendTexture.h"
 
 #include <GLFW/glfw3.h>
