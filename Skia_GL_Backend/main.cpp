@@ -64,6 +64,7 @@
 
 #include <iomanip>
 #include <chrono>
+#include <cmath>
 #include <sstream>
 #include <string>
 #include <sys/types.h>
@@ -86,7 +87,7 @@ SkBitmap source;
 sk_sp<SkImage> image;
 DrawOptions drawOptions;
 double duration = 0.0;
-double frame = 5.0;
+double frame = 1.0;
 // =========================
 // sk_sp<sk_gpu_test::ManagedBackendTexture> managedBackendTexture;
 // sk_sp<sk_gpu_test::ManagedBackendTexture> managedBackendTextureRenderTarget;
@@ -584,6 +585,10 @@ int main(int argc, char* argv[]) {
     app.add_option("-B,--backend", drawOptions.backend, "GPU backend: gl, vulkan or graphite")
         ->check(CLI::IsMember({"gl", "vulkan", "graphite"}))
         ->default_val("gl");
+    app.add_option("-T,--duration", drawOptions.animationDuration,
+                   "animation cycle length in seconds; 0 means use the effect's own animationDuration()")
+        ->check(CLI::Range(0.0, 60.0))
+        ->default_val(0.0);
 
     //catch exception and parse the command lines
     CLI11_PARSE(app, argc, argv);
@@ -699,10 +704,21 @@ int main(int argc, char* argv[]) {
     std::shared_ptr<Effect> effect{createEffect()};
     effect->initialize(drawOptions.size.fWidth, drawOptions.size.fHeight);
 
+    // 动画一个完整周期的时长（秒）：命令行 --duration 优先，否则用 effect 自己声明的值
+    const double cycleSeconds = drawOptions.animationDuration > 0.0
+                                    ? drawOptions.animationDuration
+                                    : effect->animationDuration();
+
     if (drawOptions.display)  {
         // --------------- begin display render loop ----------------
         spdlog::info("[{}:{}] begin display loop, press ESC or close window to exit", __FUNCTION__, __LINE__);
+        const double startTime = glfwGetTime();
         while (!glfwWindowShouldClose(window)) {
+            // 子过程 0：按真实时间更新动画进度，保证 draw() 拿到的是当前时刻的 frame。
+            // 用 glfwGetTime() 而不是每帧累加常数，动画速度才不会被显示刷新率带偏。
+            duration = glfwGetTime() - startTime;
+            frame = std::fmod(duration / cycleSeconds, 1.0);
+
             // 子过程 1：获取本帧呈现目标，并决定 effect 画在哪
             SkSurface* presentTarget = backend->beginFrame();
             if (presentTarget) {
@@ -723,11 +739,12 @@ int main(int argc, char* argv[]) {
             // 子过程 3：提交并呈现，然后处理事件
             backend->present();
             glfwPollEvents();
-            frame += 1.0;
         }
         // ----------------end display render loop ----------------
     } else {
         // 离屏路径：一次性渲染后保存
+        // 没有渲染循环，duration 取一个完整周期；frame 保持初值 1.0（对应 fiddle 的 --frame 默认值）
+        duration = cycleSeconds;
         effect->draw(canvas);
         // 等待 GPU 完成，保证回读时数据就绪
         backend->sync();

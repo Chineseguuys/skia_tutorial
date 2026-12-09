@@ -1,5 +1,6 @@
 #include "GaneshBackendBase.h"
 
+#include <cstring>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
@@ -65,9 +66,14 @@ bool GLBackend::initialize(int width, int height, bool visible, bool needPresent
     }
 
     // 显式用 glfwGetProcAddress 组装 GL 接口，避免依赖 GLX 后端（Wayland 会话下 GLFW 走 EGL）
+    // 过滤 egl* 符号：Skia 会借这个回调探测 eglQueryString / eglGetCurrentDisplay 来收集 EGL
+    // 扩展，RenderDoc 注入后 GLFW 的 loader 会把它们解析到拦截层并返回无效句柄，导致 SIGSEGV。
     fInterface = GrGLMakeAssembledInterface(
         nullptr,
-        [](void*, const char name[]) {
+        [](void*, const char name[]) -> GrGLFuncPtr {
+            if (0 == strncmp(name, "egl", 3)) {
+                return nullptr;
+            }
             return reinterpret_cast<GrGLFuncPtr>(glfwGetProcAddress(name));
         }
     );

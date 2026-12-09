@@ -19,6 +19,9 @@ extern sk_sp<SkFontMgr> fontMgr;
 extern sk_sp<SkTypeface> typeFace;
 extern SkBitmap source;
 extern sk_sp<SkImage> image;
+// 动画时间契约，对应 Skia fiddle 的 tools/fiddle/examples.h：
+// duration 是动画累计时长（秒），显示循环里等于自启动以来经过的真实时间；
+// frame 是归一化到 [0, 1) 的动画进度，由真实时间驱动，与显示刷新率无关。
 extern double duration;
 extern double frame;
 
@@ -43,6 +46,8 @@ struct DrawOptions {
     skgpu::Mipmapped fOffScreenMipMapping;
     // GPU 后端："gl" 或 "vulkan"
     std::string backend = "gl";
+    // 动画一个完整周期的时长（秒）。0 表示不覆盖，使用 Effect::animationDuration() 的值。
+    double animationDuration = 0.0;
     // maybe unused
     const char* source;
 };
@@ -61,6 +66,12 @@ public:
         mCanvasWidth = canvasWidth;
         mCanvasHeight = canvasHeight;
     }
+
+    /** 本动画一个完整周期的时长（秒），对应 Skia fiddle 的 duration。
+        frame 会在这段时长内从 0 走到 1 然后循环。
+        从 Skia 移植 animated demo 时，按 REG_FIDDLE_ANIMATED 的 DURATION 参数覆盖它。
+    */
+    virtual double animationDuration() const { return 1.0; }
 
     virtual void draw(SkCanvas* canvas) {}
 };
